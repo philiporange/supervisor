@@ -1,163 +1,127 @@
 # Supervisor Usage Guide
 
-A unified service manager for Python/FastAPI projects with process supervision, cron job scheduling, resource monitoring, auto-fix capabilities, and Caddy reverse proxy integration.
+A unified service manager for Python/FastAPI projects with process supervision, cron job scheduling, resource monitoring, an error-sluice diagnosis/auto-fix pipeline, Telegram notifications, and Caddy reverse proxy integration.
 
 ## Quick Start
 
 ```bash
 # Install supervisor
-pip install -e /path/to/supervisor
+cd /path/to/supervisor
+pip install -e .
+pip install -r requirements.txt
 
-# Run supervisor
+# Start the server (dashboard at http://localhost:9900)
 supervisor
-
-# Dashboard available at http://localhost:9900
 ```
 
-Register your first service:
+Register and inspect a service using the CLI:
 
 ```bash
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "myapp",
-    "command": "python /path/to/app.py",
-    "port": 8000,
-    "enabled": true
-  }'
+supervisor add myapp "python /path/to/app.py" --dir /path/to --port 8000
+supervisor status
+supervisor logs myapp --limit 50
 ```
 
 ## Installation
 
-### Basic Installation
+### Local Install
 
 ```bash
 cd /path/to/supervisor
 pip install -e .
-```
-
-Or install dependencies only:
-
-```bash
 pip install -r requirements.txt
 ```
 
-### Install as System Service
+`requirements.txt` includes `croniter>=2.0.0`, which is required for cron schedule parsing and execution.
 
-To run supervisor at boot using systemd:
+### Systemd Service
 
 ```bash
 sudo cp supervisor.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable supervisor
 sudo systemctl start supervisor
-```
-
-Check status:
-
-```bash
 sudo systemctl status supervisor
 ```
 
 ### Enable Cron Job Scheduling
 
-For scheduled jobs to work, add this to your crontab (triggers once per minute):
+Add a minute-level system cron entry to trigger due jobs:
 
 ```bash
 (crontab -l 2>/dev/null; echo "* * * * * curl -s -X POST http://localhost:9900/api/cron/tick > /dev/null") | crontab -
 ```
 
-Verify it's installed:
+## CLI Reference
+
+When invoked with no arguments or `serve`, `supervisor` starts the HTTP server. All other subcommands talk to a running server at `SUPERVISOR_URL` (default `http://localhost:9900`).
+
+### Server
 
 ```bash
-crontab -l
+supervisor                  # Start the server
+supervisor serve            # Start the server explicitly
+python -m supervisor        # Same via module entry point
+SUPERVISOR_PORT=9999 supervisor serve
 ```
 
-## Basic Usage
+### Services
 
-### Running Supervisor
+| Command | Description |
+|---------|-------------|
+| `supervisor status` | Overview of all services with state, port, PID, CPU, and memory |
+| `supervisor ls` | List registered services and their commands |
+| `supervisor add <name> <command> [options]` | Register a new service (`--dir`, `--port`, `--caddy-subdomain`, `--disabled`) |
+| `supervisor rm <name>` | Stop and remove a service |
+| `supervisor start <name>` | Start a service |
+| `supervisor stop <name>` | Stop a service |
+| `supervisor restart <name>` | Restart a service |
+| `supervisor enable <name>` | Enable auto-start on boot and crash-restart |
+| `supervisor disable <name>` | Disable auto-start and crash-restart (leaves a running process alone) |
+| `supervisor logs <name> [--level info\|warning\|error] [--limit 50]` | Print recent service logs (default limit: 50) |
+
+Examples:
 
 ```bash
-# Direct command
-supervisor
-
-# Via Python module
-python -m supervisor
-
-# With custom port
-SUPERVISOR_PORT=9999 supervisor
+supervisor add api "uvicorn main:app --port 8001" --dir /home/user/api --port 8001 --caddy-subdomain api
+supervisor disable api
+supervisor stop api
+supervisor logs api --level error --limit 100
 ```
 
-The web dashboard is available at `http://localhost:9900` (default port).
+### Cron Jobs
 
-### Web Dashboard
+| Command | Description |
+|---------|-------------|
+| `supervisor cron` / `supervisor cron ls` | List registered cron jobs |
+| `supervisor cron status` | Show cron jobs with last/next run and 24h execution/failure counts |
+| `supervisor cron add <name> <command> <schedule> [options]` | Register a cron job (`--dir`, `--timeout`, `--env-file`, `--disabled`) |
+| `supervisor cron rm <name>` | Remove a cron job |
+| `supervisor cron run <name>` | Trigger a cron job immediately |
+| `supervisor cron stop <name>` | Stop a running cron job |
+| `supervisor cron logs <name> [--limit 20]` | Show execution history (default limit: 20) |
 
-Open `http://localhost:9900` in your browser to:
-- View all services and their status
-- Start/stop/restart services
-- View logs and resource metrics
-- Trigger auto-fixes
-- Run security scans
-- Manage cron jobs
-- Chat with AI assistant
-- Onboard new projects
-
-### Managing Services via CLI
-
-**List all services:**
+Examples:
 
 ```bash
-curl http://localhost:9900/api/services
+supervisor cron add backup "python backup.py" "0 2 * * *" --dir /home/user/scripts --timeout 1800 --env-file .env
+supervisor cron run backup
+supervisor cron logs backup --limit 10
 ```
 
-**Get service status:**
+### Other Commands
 
-```bash
-curl http://localhost:9900/api/services/myapp
-```
+| Command | Description |
+|---------|-------------|
+| `supervisor onboard <project> [--model opus] [--port N]` | Onboard a project (name in `~/Code/` or full path) using AI |
+| `supervisor projects` | List available projects in `~/Code/` |
+| `supervisor install-skill` | Copy `SKILL.md` to `~/.claude/skills/supervisor/SKILL.md` |
 
-**Start a service:**
+## Service Management (HTTP API)
 
-```bash
-curl -X POST http://localhost:9900/api/services/myapp/start
-```
+Service and cron job names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (max 100 characters).
 
-**Stop a service:**
-
-```bash
-curl -X POST http://localhost:9900/api/services/myapp/stop
-```
-
-**Restart a service:**
-
-```bash
-curl -X POST http://localhost:9900/api/services/myapp/restart
-```
-
-**Delete a service:**
-
-```bash
-curl -X DELETE http://localhost:9900/api/services/myapp
-```
-
-## Service Management
-
-### Registering a Service
-
-**Minimal example:**
-
-```bash
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "api",
-    "command": "python /home/user/myapp/run.py",
-    "port": 8001,
-    "enabled": true
-  }'
-```
-
-**Full example with all options:**
+### Register a Service
 
 ```bash
 curl -X POST http://localhost:9900/api/services \
@@ -174,132 +138,90 @@ curl -X POST http://localhost:9900/api/services \
   }'
 ```
 
-**Service configuration fields:**
+Fields:
+- `name` (required): Unique service identifier
+- `command` (required): Shell command to run
+- `working_dir` (optional): Working directory (auto-detected from `.py` path in `command` when omitted for fixes)
+- `port` (optional): Port for links and Caddy routing
+- `enabled` (optional, default `true`): Auto-start on supervisor boot and restart after crashes
+- `expose_caddy` (optional, default `false`): Include in generated Caddy config
+- `caddy_subdomain` (optional): Subdomain for Caddy routing (`<subdomain>.<CADDY_BASE_DOMAIN>:<CADDY_PORT>`)
+- `caddy_path` (optional): Legacy path-based Caddy routing
+- `watch_dirs` (optional): Directories tracked for disk usage (defaults to `[working_dir]`)
 
-- `name` (required): Unique identifier for the service
-- `command` (required): Shell command to run the service
-- `working_dir` (optional): Working directory (auto-detected if not provided)
-- `port` (optional): Port number for health checks and Caddy routing
-- `enabled` (optional, default: true): Auto-start on supervisor boot
-- `expose_caddy` (optional, default: false): Expose via Caddy reverse proxy
-- `caddy_subdomain` (optional): Subdomain for Caddy (e.g., "myapp" → myapp.domain.com)
-- `caddy_path` (optional): Legacy path-based routing (deprecated)
-- `watch_dirs` (optional): Directories to track for disk usage (defaults to working_dir)
-
-### Updating a Service
+### Control & Update Services
 
 ```bash
+# List / inspect / update / delete
+curl http://localhost:9900/api/services
+curl http://localhost:9900/api/services/myapp
 curl -X PUT http://localhost:9900/api/services/myapp \
   -H "Content-Type: application/json" \
-  -d '{
-    "port": 8080,
-    "enabled": false,
-    "expose_caddy": true,
-    "caddy_subdomain": "newname"
-  }'
-```
+  -d '{"port": 8080, "expose_caddy": true, "caddy_subdomain": "myapp"}'
+curl -X DELETE http://localhost:9900/api/services/myapp
 
-Only include fields you want to update.
+# Lifecycle & auto-start
+curl -X POST http://localhost:9900/api/services/myapp/start
+curl -X POST http://localhost:9900/api/services/myapp/stop
+curl -X POST http://localhost:9900/api/services/myapp/restart
+curl -X POST http://localhost:9900/api/services/myapp/enable
+curl -X POST http://localhost:9900/api/services/myapp/disable
+```
 
 ### Viewing Logs
 
-**Get recent logs:**
-
 ```bash
+# Recent logs (newest first; limit 1-1000, default 100)
 curl "http://localhost:9900/api/services/myapp/logs?limit=100"
+
+# Filter by level (info, warning, error) or paginate
+curl "http://localhost:9900/api/services/myapp/logs?level=error&limit=50&offset=0"
+
+# Incremental polling using the highest id seen so far
+curl "http://localhost:9900/api/services/myapp/logs?after_id=124"
 ```
 
-**Filter by level:**
+Supervisor's own log supports incremental byte-offset tailing:
 
 ```bash
-curl "http://localhost:9900/api/services/myapp/logs?level=error&limit=50"
+curl "http://localhost:9900/api/supervisor/logs?lines=100"
+# Returns {"lines": [...], "offset": 4096, "reset": true}
+
+# Subsequent poll
+curl "http://localhost:9900/api/supervisor/logs?lines=100&offset=4096"
 ```
 
-**Pagination:**
+### Resource Monitoring & Status
 
 ```bash
-curl "http://localhost:9900/api/services/myapp/logs?limit=20&offset=40"
-```
-
-**Example response:**
-
-```json
-[
-  {
-    "id": 123,
-    "service_id": 1,
-    "level": "info",
-    "message": "Server started on port 8000",
-    "timestamp": "2026-05-16T10:30:00"
-  },
-  {
-    "id": 124,
-    "level": "error",
-    "message": "Database connection failed",
-    "timestamp": "2026-05-16T10:31:15"
-  }
-]
-```
-
-### Resource Monitoring
-
-**Get current metrics:**
-
-```bash
+# Current cached metrics for a running service
 curl http://localhost:9900/api/services/myapp/metrics/current
 ```
 
-**Example response:**
+Example response:
 
 ```json
 {
+  "pid": 12345,
   "cpu_percent": 15.2,
   "memory_mb": 245.8,
   "disk_mb": 1024.5,
-  "uptime_seconds": 3600
+  "child_processes": 1,
+  "uptime_seconds": 3600.5,
+  "restart_count": 0,
+  "watch_dirs": ["/home/user/myapp"]
 }
 ```
 
-**Get historical metrics:**
-
 ```bash
-# Last 24 hours (default)
-curl http://localhost:9900/api/services/myapp/metrics
+# Historical metrics (hours: 1-168, default 24)
+curl "http://localhost:9900/api/services/myapp/metrics?hours=24"
 
-# Last 7 days
-curl "http://localhost:9900/api/services/myapp/metrics?hours=168"
-```
-
-**Example response:**
-
-```json
-[
-  {
-    "id": 1,
-    "service_id": 1,
-    "cpu_percent": 12.5,
-    "memory_mb": 230.0,
-    "disk_mb": 1020.0,
-    "timestamp": "2026-05-16T10:00:00"
-  },
-  {
-    "id": 2,
-    "service_id": 1,
-    "cpu_percent": 15.2,
-    "memory_mb": 245.8,
-    "disk_mb": 1024.5,
-    "timestamp": "2026-05-16T10:05:00"
-  }
-]
-```
-
-**System overview:**
-
-```bash
+# Overview of all services
 curl http://localhost:9900/api/status
 ```
 
-**Example response:**
+Example `/api/status` response:
 
 ```json
 {
@@ -310,47 +232,31 @@ curl http://localhost:9900/api/status
       "running": true,
       "pid": 12345,
       "port": 8000,
+      "expose_caddy": true,
+      "caddy_subdomain": "api",
       "metrics": {
+        "pid": 12345,
         "cpu_percent": 15.2,
         "memory_mb": 245.8,
         "disk_mb": 1024.5,
-        "uptime_seconds": 3600
-      }
-    },
-    {
-      "name": "worker",
-      "enabled": true,
-      "running": false,
-      "pid": null,
-      "port": null,
-      "metrics": null
+        "child_processes": 0,
+        "uptime_seconds": 3600.0,
+        "restart_count": 0,
+        "watch_dirs": ["/home/user/api"]
+      },
+      "last_incident": null
     }
   ],
-  "total": 2,
+  "total": 1,
   "running": 1,
-  "enabled": 2,
+  "enabled": 1,
   "service_host": "10.0.0.10"
 }
 ```
 
-## Cron Job Management
+## Cron Job Management (HTTP API)
 
-### Registering a Cron Job
-
-**Basic example (runs daily at 2 AM):**
-
-```bash
-curl -X POST http://localhost:9900/api/cron \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "backup",
-    "command": "python /home/user/scripts/backup.py",
-    "schedule": "0 2 * * *",
-    "enabled": true
-  }'
-```
-
-**Full example with environment variables:**
+### Register a Cron Job
 
 ```bash
 curl -X POST http://localhost:9900/api/cron \
@@ -363,1192 +269,339 @@ curl -X POST http://localhost:9900/api/cron \
     "enabled": true,
     "timeout": 600,
     "env_file": ".env",
-    "env_vars": {
-      "API_KEY": "secret123",
-      "DEBUG": "true"
-    },
-    "watch_dirs": ["/home/user/project", "/data"]
+    "env_vars": {"DEBUG": "true"},
+    "watch_dirs": ["/home/user/project"]
   }'
 ```
 
-**Cron job configuration fields:**
-
-- `name` (required): Unique identifier
+Fields:
+- `name` (required): Unique cron job identifier
 - `command` (required): Shell command to execute
-- `schedule` (required): Cron expression (e.g., `*/15 * * * *` for every 15 minutes)
-- `working_dir` (optional): Working directory for the command
-- `enabled` (optional, default: true): Whether the job is active
-- `timeout` (optional, default: 300): Maximum execution time in seconds
-- `env_file` (optional): Path to .env file (relative paths resolved from working_dir)
-- `env_vars` (optional): Dictionary of environment variables (overrides env_file)
-- `watch_dirs` (optional): Directories to track for disk usage
+- `schedule` (required): Cron expression (e.g. `*/15 * * * *`, `0 2 * * *`)
+- `working_dir` (optional): Working directory
+- `enabled` (optional, default `true`): Whether the job is active
+- `timeout` (optional, default `300`): Maximum execution time in seconds
+- `env_file` (optional): Path to `.env` file (relative paths resolved from `working_dir`)
+- `env_vars` (optional): Environment variables dict (overrides `env_file`)
+- `watch_dirs` (optional): Directories tracked for disk usage
 
-### Cron Schedule Examples
-
-```bash
-# Every minute
-"* * * * *"
-
-# Every 5 minutes
-"*/5 * * * *"
-
-# Every hour at minute 30
-"30 * * * *"
-
-# Daily at 2:00 AM
-"0 2 * * *"
-
-# Every Monday at 9:00 AM
-"0 9 * * 1"
-
-# First day of every month at midnight
-"0 0 1 * *"
-
-# Every weekday at 6:00 PM
-"0 18 * * 1-5"
-```
-
-### Managing Cron Jobs
-
-**List all cron jobs:**
+### Manage & Inspect Cron Jobs
 
 ```bash
 curl http://localhost:9900/api/cron
-```
-
-**Get cron job status:**
-
-```bash
-curl http://localhost:9900/api/cron/backup
-```
-
-**Update a cron job:**
-
-```bash
-curl -X PUT http://localhost:9900/api/cron/backup \
-  -H "Content-Type: application/json" \
-  -d '{
-    "schedule": "0 3 * * *",
-    "timeout": 900
-  }'
-```
-
-**Run a job manually:**
-
-```bash
-curl -X POST http://localhost:9900/api/cron/backup/run
-```
-
-**Stop a running job:**
-
-```bash
-curl -X POST http://localhost:9900/api/cron/backup/stop
-```
-
-**Delete a cron job:**
-
-```bash
-curl -X DELETE http://localhost:9900/api/cron/backup
-```
-
-### Validating Cron Schedules
-
-```bash
-curl "http://localhost:9900/api/cron/validate?schedule=*/15%20*%20*%20*%20*"
-```
-
-**Example response:**
-
-```json
-{
-  "valid": true,
-  "message": "Valid schedule",
-  "description": "Every 15 minutes",
-  "next_runs": [
-    "2026-05-16T10:45:00",
-    "2026-05-16T11:00:00",
-    "2026-05-16T11:15:00",
-    "2026-05-16T11:30:00",
-    "2026-05-16T11:45:00"
-  ]
-}
-```
-
-### Viewing Execution History
-
-**Get recent executions:**
-
-```bash
-curl http://localhost:9900/api/cron/backup/executions
-```
-
-**Example response:**
-
-```json
-[
-  {
-    "id": 1,
-    "cron_job_id": 1,
-    "started_at": "2026-05-16T02:00:00",
-    "completed_at": "2026-05-16T02:05:30",
-    "success": true,
-    "exit_code": 0,
-    "stdout": "Backup completed successfully",
-    "stderr": "",
-    "cpu_percent": 25.5,
-    "memory_mb": 150.0,
-    "disk_mb": 5000.0
-  }
-]
-```
-
-**Get specific execution:**
-
-```bash
-curl http://localhost:9900/api/cron/backup/executions/1
-```
-
-**Get overview of all cron jobs:**
-
-```bash
 curl http://localhost:9900/api/cron/status
+curl http://localhost:9900/api/cron/data-sync
+curl -X PUT http://localhost:9900/api/cron/data-sync \
+  -H "Content-Type: application/json" \
+  -d '{"schedule": "0 3 * * *", "timeout": 900}'
+curl -X POST http://localhost:9900/api/cron/data-sync/run
+curl -X POST http://localhost:9900/api/cron/data-sync/stop
+curl -X DELETE http://localhost:9900/api/cron/data-sync
+
+# Validate a schedule and preview the next 5 runs
+curl "http://localhost:9900/api/cron/validate?schedule=*/15%20*%20*%20*%20*"
+
+# Execution history (limit 1-500, default 50)
+curl "http://localhost:9900/api/cron/data-sync/executions?limit=20&offset=0"
+curl http://localhost:9900/api/cron/data-sync/executions/1
 ```
 
-**Example response:**
+Example execution record:
 
 ```json
 {
-  "jobs": [
-    {
-      "name": "backup",
-      "enabled": true,
-      "schedule": "0 2 * * *",
-      "schedule_description": "Daily at 2:00",
-      "running": false,
-      "last_run": "2026-05-16T02:00:00",
-      "next_run": "2026-05-17T02:00:00",
-      "last_success": true,
-      "executions_24h": 1,
-      "failures_24h": 0
-    }
-  ],
-  "total": 1,
-  "enabled": 1,
-  "running": 0
+  "id": 1,
+  "cron_job_id": 1,
+  "cron_job_name": "data-sync",
+  "started_at": "2026-05-16T02:00:00",
+  "finished_at": "2026-05-16T02:05:30",
+  "exit_code": 0,
+  "stdout": "Sync completed",
+  "stderr": "",
+  "success": true,
+  "duration_seconds": 330.0,
+  "cpu_percent": 25.5,
+  "memory_mb": 150.0,
+  "fix_attempted": false,
+  "fix_success": null
 }
 ```
 
-## Auto-Fix Feature
+## Error Sluice, Diagnosis, Auto-Fix & Notifications
 
-Supervisor can automatically detect and fix errors in your services using the Robot AI agent.
+Supervisor routes service stdout/stderr and failed cron executions through a tiered error sluice:
 
-### Triggering Auto-Fix Manually
+1. **Channel & regex gates** (`sluice.py`): Buffers candidate error lines per service (`SLUICE_WINDOW_LINES`, `SLUICE_SAMPLE_CHARS`).
+2. **Jev classification** (TypeSafe API): Every `JEV_INTERVAL_MINUTES` when strong error signals are present, Jev classifies the sample and estimates whether it is a repo-fixable code/dependency bug. Every review is recorded as an `Incident`.
+3. **Read-only diagnosis** (`DIAGNOSE_ENABLED=true` by default): Escalated incidents run `muse exec` with `--disable-write --disable-shell` in the service's working directory to produce a diagnosis and fix plan without modifying files.
+4. **Repo-editing auto-fix** (`AUTOFIX_ENABLED=false` by default): When enabled, replaces diagnosis with a `muse exec` run that edits the repo, verifies modified files via `git status --porcelain`, and restarts the service on a `fixed` verdict.
+5. **Telegram notifications** (`notify.py`): When `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` are set, non-noise incidents notify subject to `NOTIFY_COOLDOWN_MINUTES`; diagnosis and fix outcomes always notify.
+
+### Manual Diagnosis & Fix
 
 ```bash
+# Run read-only diagnosis in background
+curl -X POST http://localhost:9900/api/services/myapp/diagnose
+
+# Trigger a repo-editing fix in background (optional error_description query param)
 curl -X POST http://localhost:9900/api/services/myapp/fix
-```
-
-**With error description:**
-
-```bash
 curl -X POST "http://localhost:9900/api/services/myapp/fix?error_description=Database%20connection%20timeout"
 ```
 
-**Example response:**
+Both endpoints return a background job ID (an 8-character hex ID):
 
 ```json
 {
-  "job_id": "fix:myapp",
+  "job_id": "a1b2c3d4",
   "status": "started",
   "service": "myapp"
 }
 ```
 
-### Checking Fix Status
+Poll `/api/jobs/{job_id}` for completion.
 
-Auto-fix runs as a background job. Poll the job endpoint:
-
-```bash
-curl http://localhost:9900/api/jobs/fix:myapp
-```
-
-**Example response:**
-
-```json
-{
-  "id": "fix:myapp",
-  "status": "completed",
-  "started_at": "2026-05-16T10:30:00",
-  "completed_at": "2026-05-16T10:32:15",
-  "result": {
-    "success": true,
-    "message": "Fixed database connection timeout by updating connection pool settings"
-  },
-  "error": null
-}
-```
-
-### Viewing Fix History
+### Incidents & Fix History
 
 ```bash
+# Recent error-sluice reviews for a service (limit 1-100, default 20)
+curl http://localhost:9900/api/services/myapp/incidents
+
+# Recent reviews across all services and cron jobs (optional decision filter; limit 1-500, default 50)
+curl "http://localhost:9900/api/incidents?decision=diagnosed&limit=50"
+
+# Fix attempt history for a service (limit 1-100, default 20)
 curl http://localhost:9900/api/services/myapp/fixes
 ```
 
-**Example response:**
-
-```json
-[
-  {
-    "id": 1,
-    "service_id": 1,
-    "timestamp": "2026-05-16T10:30:00",
-    "error_log": "Database connection timeout after 30s",
-    "robot_output": "Updated connection pool max_connections from 10 to 50",
-    "success": true,
-    "verdict": "fixed"
-  }
-]
-```
-
-### Onboard a Project
-
-**By project name (assumes ~/Code/<name>):**
-
-```bash
-curl -X POST http://localhost:9900/api/onboard \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project": "myproject",
-    "model": "opus"
-  }'
-```
-
-**By full path:**
-
-```bash
-curl -X POST http://localhost:9900/api/onboard \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project": "/home/user/projects/myapp",
-    "model": "sonnet"
-  }'
-```
-
-**With specific port:**
-
-```bash
-curl -X POST http://localhost:9900/api/onboard \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project": "myproject",
-    "model": "opus",
-    "port": 8010
-  }'
-```
-
-**Example response:**
+Example `FixAttempt` entry:
 
 ```json
 {
-  "job_id": "onboard:myproject",
-  "status": "started",
-  "project": "myproject"
+  "id": 1,
+  "service_id": 1,
+  "error_summary": "ModuleNotFoundError: No module named 'requests'",
+  "robot_response": "... VERDICT: fixed",
+  "success": true,
+  "files_modified": "[\"requirements.txt\"]",
+  "timestamp": "2026-05-16T10:30:00",
+  "model": "muse-spark-1.3-contributor",
+  "verdict": "fixed"
 }
 ```
 
-### Preview Onboarding
+## AI Onboarding, Chat & Security Scanning
 
-Check what will be onboarded without running AI:
+These endpoints invoke the `robot` CLI (`supervisor/robot_integration.py`).
 
-```bash
-curl "http://localhost:9900/api/onboard/preview?project=myproject"
-```
-
-**Example response:**
-
-```json
-{
-  "project_name": "myproject",
-  "project_path": "/home/user/Code/myproject",
-  "data_dir": "~/.myproject/",
-  "exists": true
-}
-```
-
-### List Available Projects
+### Onboarding
 
 ```bash
+# List directories in ~/Code/
 curl http://localhost:9900/api/projects
+
+# Preview onboarding resolution without running AI
+curl "http://localhost:9900/api/onboard/preview?project=myproject"
+
+# Start onboarding (background job; model defaults to "opus")
+curl -X POST http://localhost:9900/api/onboard \
+  -H "Content-Type: application/json" \
+  -d '{"project": "myproject", "model": "opus", "port": 8010}'
 ```
 
-**Example response:**
-
-```json
-{
-  "projects": [
-    {"name": "api", "path": "/home/user/Code/api"},
-    {"name": "frontend", "path": "/home/user/Code/frontend"},
-    {"name": "worker", "path": "/home/user/Code/worker"}
-  ]
-}
-```
-
-## AI Chat Assistant
-
-Interactive chat with AI for project help and debugging.
-
-### Chat Endpoint
+### AI Chat (SSE Stream)
 
 ```bash
 curl -X POST http://localhost:9900/api/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "message": "How do I add a new endpoint to my API?",
+    "message": "How do I add a new endpoint?",
     "project": "myapi",
-    "model": "sonnet"
-  }'
-```
-
-The response is a Server-Sent Events (SSE) stream. Each event is JSON:
-
-```
-data: {"type": "text", "content": "To add a new endpoint..."}
-
-data: {"type": "status", "content": "Analyzing code..."}
-
-data: {"type": "code", "language": "python", "content": "def new_endpoint():..."}
-```
-
-**Chat with session continuity:**
-
-```bash
-curl -X POST http://localhost:9900/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{
-    "message": "Thanks! Now how do I add authentication?",
-    "project": "myapi",
-    "model": "sonnet",
+    "model": "opus",
     "session_id": "abc123"
   }'
 ```
 
-## Security Scanning
+Returns a `text/event-stream` response of JSON events. `model` defaults to `"opus"`.
 
-Run AI-powered security scans on Caddy-exposed services.
+### Security Scanning
 
-### Run Security Scan
+Requires the service to have `expose_caddy: true` and a `caddy_subdomain`.
 
 ```bash
+# Start scan (background job; model query param defaults to "sonnet")
 curl -X POST "http://localhost:9900/api/services/myapp/security-scan?model=sonnet"
-```
 
-**Example response:**
-
-```json
-{
-  "job_id": "security-scan:myapp",
-  "status": "started",
-  "service": "myapp",
-  "url": "https://myapp.ph1l.uk:60443"
-}
-```
-
-### Get Latest Scan Results
-
-```bash
+# Fetch latest scan result
 curl http://localhost:9900/api/services/myapp/security-scan/latest
-```
-
-**Example response:**
-
-```json
-{
-  "has_scan": true,
-  "job_id": "security-scan:myapp",
-  "status": "completed",
-  "result": {
-    "vulnerabilities": [],
-    "recommendations": [
-      "Add rate limiting to API endpoints",
-      "Implement CSRF protection"
-    ],
-    "risk_level": "low"
-  },
-  "started_at": "2026-05-16T10:00:00",
-  "completed_at": "2026-05-16T10:05:00"
-}
 ```
 
 ## Caddy Integration
 
-Supervisor can generate and manage Caddy reverse proxy configuration.
-
-### Get Generated Config
-
 ```bash
+# Generated Caddyfile and exposed services
 curl http://localhost:9900/api/caddy/config
-```
 
-**Example response:**
-
-```json
-{
-  "caddyfile": "myapp.ph1l.uk:60443 {\n  reverse_proxy localhost:8000\n}\n",
-  "services": [
-    {"name": "myapp", "port": 8000, "path": null}
-  ]
-}
-```
-
-### Get Current Running Config
-
-```bash
+# Current running Caddy config (via CADDY_ADMIN_URL)
 curl http://localhost:9900/api/caddy/current
-```
 
-### Reload Caddy
-
-Regenerate configuration and reload Caddy:
-
-```bash
+# Write config to CADDY_SUPERVISOR_FILE and reload Caddy
 curl -X POST http://localhost:9900/api/caddy/reload
-```
-
-**Example response:**
-
-```json
-{
-  "status": "reloaded",
-  "message": "Configuration written and Caddy reloaded"
-}
 ```
 
 ## Background Jobs
 
-Long-running operations (auto-fix, onboarding, security scans) run as background jobs.
-
-### List All Jobs
-
 ```bash
-curl http://localhost:9900/api/jobs
-```
-
-**Filter by status:**
-
-```bash
+# List jobs (optional status: pending, running, completed, failed)
 curl "http://localhost:9900/api/jobs?status=running"
+
+# Get job details
+curl http://localhost:9900/api/jobs/a1b2c3d4
 ```
 
-Valid statuses: `pending`, `running`, `completed`, `failed`
-
-### Get Job Details
-
-```bash
-curl http://localhost:9900/api/jobs/fix:myapp
-```
-
-**Example response:**
+Example job response:
 
 ```json
 {
-  "id": "fix:myapp",
-  "status": "running",
-  "started_at": "2026-05-16T10:30:00",
-  "completed_at": null,
-  "result": null,
+  "id": "a1b2c3d4",
+  "name": "fix:myapp",
+  "status": "completed",
+  "result": {},
   "error": null,
-  "progress": "Analyzing error logs..."
+  "created_at": "2026-05-16T10:30:00",
+  "started_at": "2026-05-16T10:30:00",
+  "completed_at": "2026-05-16T10:31:15",
+  "progress": null,
+  "duration_seconds": 75.0
 }
 ```
 
 ## Configuration
 
-Configure supervisor via environment variables or a `.env` file in the current directory.
-
-### Environment Variables
+Settings are read from environment variables and `.env` files (loaded from the current working directory, the project root, and `~/.env`).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SUPERVISOR_HOST` | `0.0.0.0` | Host to bind API server |
-| `SUPERVISOR_PORT` | `9900` | API port |
-| `SERVICE_HOST` | (auto-detect) | Host for service links (auto-detects machine IP) |
+| `SUPERVISOR_PORT` | `9900` | API server port |
+| `SUPERVISOR_URL` | `http://localhost:9900` | Server URL used by `supervisor` CLI subcommands |
+| `SERVICE_HOST` | (auto-detect) | Host used in dashboard service links (auto-detects machine IP) |
 | `CADDY_ADMIN_URL` | `http://localhost:2019` | Caddy admin API URL |
-| `CADDY_DOMAIN` | `h.ph1l.uk:60443` | Domain for Caddy config |
+| `CADDY_DOMAIN` | `h.ph1l.uk:60443` | Domain for legacy path-based Caddy config |
 | `CADDY_BASE_DOMAIN` | `ph1l.uk` | Base domain for subdomain routing |
 | `CADDY_PORT` | `60443` | Port for Caddy routing |
-| `CADDY_SUPERVISOR_FILE` | `/etc/caddy/supervisor.conf` | Path to supervisor Caddy config |
+| `CADDY_SUPERVISOR_FILE` | `/etc/caddy/supervisor.conf` | Path to generated supervisor Caddy config |
 | `MONITOR_INTERVAL` | `300` | Metrics collection interval (seconds) |
-| `LOG_MAX_BYTES` | `10485760` | Max log file size (10MB) |
+| `LOG_MAX_BYTES` | `10485760` | Max log file size before rotation (10MB) |
 | `LOG_BACKUP_COUNT` | `5` | Number of rotated log files to keep |
-| `LOG_RETENTION_DAYS` | `3` | Days to keep logs in database |
-| `AUTOFIX_ENABLED` | `true` | Enable Robot auto-fix |
-| `AUTOFIX_TIMEOUT` | `300` | Auto-fix timeout (seconds) |
-| `MAX_RESTART_ATTEMPTS` | `3` | Max restarts before giving up |
-| `RESTART_DELAY` | `5` | Delay before restarting crashed services (seconds) |
-
-### Example .env File
-
-```bash
-# Server
-SUPERVISOR_PORT=9999
-SUPERVISOR_HOST=127.0.0.1
-
-# Caddy
-CADDY_BASE_DOMAIN=example.com
-CADDY_PORT=443
-
-# Monitoring
-MONITOR_INTERVAL=60
-LOG_RETENTION_DAYS=7
-
-# Auto-fix
-AUTOFIX_ENABLED=true
-AUTOFIX_TIMEOUT=600
-```
+| `LOG_RETENTION_DAYS` | `3` | Days to retain logs, metrics, and cron executions in SQLite |
+| `SLUICE_WINDOW_LINES` | `80` | Candidate error lines buffered per service |
+| `SLUICE_SAMPLE_CHARS` | `6000` | Max characters of output sent for review |
+| `TYPESAFE_API_KEY` | `""` | TypeSafe API key for Jev classification |
+| `TYPESAFE_URL` | `https://api.typesafe.ai/v1/systemone` | TypeSafe endpoint URL |
+| `TYPESAFE_MODEL` | `jev-latest` | Jev model name |
+| `JEV_INTERVAL_MINUTES` | `30` | Minimum interval between Jev reviews per service |
+| `JEV_THRESHOLD` | `0.7` | Combined `code_bug` + `dependency` probability to escalate |
+| `JEV_FIXABLE_THRESHOLD` | `0.6` | Repo-fixable probability needed to escalate |
+| `DIAGNOSE_ENABLED` | `true` | Run read-only diagnosis agent on repo-fixable incidents |
+| `DIAGNOSE_MODEL` | `muse-spark-1.3-contributor` | Model passed to `muse exec` for diagnosis |
+| `DIAGNOSE_REASONING_EFFORT` | `medium` | Reasoning effort for diagnosis agent |
+| `DIAGNOSE_TIMEOUT` | `600` | Diagnosis agent timeout (seconds) |
+| `DIAGNOSE_MAX_STEPS` | `40` | Max model steps per diagnosis |
+| `DIAGNOSE_COOLDOWN_MINUTES` | `360` | Minimum gap between diagnoses per service |
+| `DIAGNOSE_DAILY_CAP` | `12` | Max diagnoses per 24h across all services |
+| `AUTOFIX_ENABLED` | `false` | Allow repo-editing fix agent to run automatically |
+| `AUTOFIX_TIMEOUT` | `900` | Fix agent timeout (seconds) |
+| `FIX_MODEL` | `muse-spark-1.3-contributor` | Model passed to `muse exec` for fixes |
+| `FIX_REASONING_EFFORT` | `medium` | Reasoning effort for fix agent |
+| `FIX_MAX_STEPS` | `80` | Max model steps per fix |
+| `FIX_COOLDOWN_MINUTES` | `360` | Minimum gap between fix attempts per service |
+| `FIX_DAILY_CAP` | `6` | Max fix attempts per 24h across all services |
+| `TELEGRAM_TOKEN` | `""` | Telegram bot token for notifications |
+| `TELEGRAM_CHAT_ID` | `""` | Telegram chat ID for notifications |
+| `NOTIFY_COOLDOWN_MINUTES` | `360` | Minimum gap between notifications per service |
+| `MAX_RESTART_ATTEMPTS` | `3` | Max rapid crash restarts before giving up |
+| `RESTART_DELAY` | `5` | Delay before restarting a service (seconds) |
 
 ### Data Storage
 
-All data is stored in `~/.supervisor/`:
+All persistent state lives under `~/.supervisor/`:
 
 ```
 ~/.supervisor/
-├── supervisor.db          # SQLite database
-├── supervisor.log         # Supervisor logs (rotated)
-├── logs/
-│   ├── myapp/            # Per-service log files
-│   └── worker/
+├── supervisor.db      # SQLite database (WAL mode)
+├── supervisor.log     # Rotated supervisor log
+└── logs/
+    └── <service>/     # Per-service rotated stdout/stderr logs
 ```
 
-## Common Patterns
+### Rebuilding Dashboard CSS
 
-### Pattern 1: Deploy a Flask App
+The dashboard uses precompiled Tailwind CSS at `supervisor/static/tailwind.css`. After changing utility classes in `supervisor/templates/` or `supervisor/static/*.js`, run:
 
 ```bash
-# Register the service
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "flask-api",
-    "command": "python app.py",
-    "working_dir": "/home/user/flask-app",
-    "port": 5000,
-    "enabled": true,
-    "expose_caddy": true,
-    "caddy_subdomain": "api"
-  }'
-
-# Check if it's running
-curl http://localhost:9900/api/services/flask-api
-
-# View logs
-curl "http://localhost:9900/api/services/flask-api/logs?limit=50"
-
-# Monitor resources
-curl http://localhost:9900/api/services/flask-api/metrics/current
+./scripts/build_css.sh
 ```
 
-### Pattern 2: Schedule Daily Database Backup
+## API Endpoint Summary
 
-```bash
-# Create cron job for daily backup at 2 AM
-curl -X POST http://localhost:9900/api/cron \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "db-backup",
-    "command": "python backup.py",
-    "schedule": "0 2 * * *",
-    "working_dir": "/home/user/scripts",
-    "enabled": true,
-    "timeout": 1800,
-    "env_file": ".env"
-  }'
+### Services
+- `GET /api/services` — List all services
+- `POST /api/services` — Register a service
+- `GET /api/services/{name}` — Get service details
+- `PUT /api/services/{name}` — Update service configuration
+- `DELETE /api/services/{name}` — Stop and delete service
+- `POST /api/services/{name}/start` — Start service
+- `POST /api/services/{name}/stop` — Stop service
+- `POST /api/services/{name}/restart` — Restart service
+- `POST /api/services/{name}/enable` — Enable auto-start and crash-restart
+- `POST /api/services/{name}/disable` — Disable auto-start and crash-restart
+- `GET /api/services/{name}/logs` — Service logs (`level`, `limit`, `offset`, `after_id`)
+- `GET /api/services/{name}/metrics` — Resource history (`hours`)
+- `GET /api/services/{name}/metrics/current` — Current resource usage
+- `POST /api/services/{name}/diagnose` — Trigger read-only diagnosis (background job)
+- `POST /api/services/{name}/fix` — Trigger repo-editing fix (background job; optional `error_description`)
+- `GET /api/services/{name}/fixes` — Fix attempt history (`limit`)
+- `GET /api/services/{name}/incidents` — Error-sluice incident history (`limit`)
+- `POST /api/services/{name}/security-scan` — Run security scan (background job; `model`)
+- `GET /api/services/{name}/security-scan/latest` — Latest security scan result
 
-# Test it manually
-curl -X POST http://localhost:9900/api/cron/db-backup/run
+### Cron Jobs
+- `GET /api/cron` — List all cron jobs
+- `POST /api/cron` — Register a cron job
+- `GET /api/cron/status` — Cron overview with 24h stats
+- `GET /api/cron/validate` — Validate a cron expression (`schedule`)
+- `POST /api/cron/tick` — Trigger due jobs (called by system cron)
+- `GET /api/cron/{name}` — Get cron job details
+- `PUT /api/cron/{name}` — Update cron job
+- `DELETE /api/cron/{name}` — Delete cron job
+- `POST /api/cron/{name}/run` — Run cron job immediately
+- `POST /api/cron/{name}/stop` — Stop running cron job
+- `GET /api/cron/{name}/executions` — Execution history (`limit`, `offset`)
+- `GET /api/cron/{name}/executions/{id}` — Specific execution record
 
-# Check execution history
-curl http://localhost:9900/api/cron/db-backup/executions
-```
-
-### Pattern 3: Multiple Services Behind Caddy
-
-```bash
-# Register API service
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "api",
-    "command": "uvicorn main:app --port 8000",
-    "working_dir": "/home/user/api",
-    "port": 8000,
-    "enabled": true,
-    "expose_caddy": true,
-    "caddy_subdomain": "api"
-  }'
-
-# Register frontend service
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "frontend",
-    "command": "npm start",
-    "working_dir": "/home/user/frontend",
-    "port": 3000,
-    "enabled": true,
-    "expose_caddy": true,
-    "caddy_subdomain": "app"
-  }'
-
-# Reload Caddy to apply changes
-curl -X POST http://localhost:9900/api/caddy/reload
-
-# Now accessible at:
-# https://api.ph1l.uk:60443
-# https://app.ph1l.uk:60443
-```
-
-### Pattern 4: Monitor and Auto-Fix
-
-```bash
-# Enable auto-fix in config
-export AUTOFIX_ENABLED=true
-
-# Start supervisor
-supervisor
-
-# When a service crashes or errors, auto-fix runs automatically
-# Check fix history
-curl http://localhost:9900/api/services/myapp/fixes
-
-```
-
-### Pattern 5: AI-Powered Onboarding
-
-```bash
-# List available projects
-curl http://localhost:9900/api/projects
-
-# Onboard a project
-curl -X POST http://localhost:9900/api/onboard \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project": "myapp",
-    "model": "opus"
-  }'
-
-# Check onboarding progress
-curl http://localhost:9900/api/jobs/onboard:myapp
-
-# Once complete, the service is automatically registered and started
-curl http://localhost:9900/api/services/myapp
-```
-
-## API Reference
-
-### Service Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/services` | List all services |
-| `POST` | `/api/services` | Register new service |
-| `GET` | `/api/services/{name}` | Get service details |
-| `PUT` | `/api/services/{name}` | Update service configuration |
-| `DELETE` | `/api/services/{name}` | Remove service |
-| `POST` | `/api/services/{name}/start` | Start service |
-| `POST` | `/api/services/{name}/stop` | Stop service |
-| `POST` | `/api/services/{name}/restart` | Restart service |
-| `GET` | `/api/services/{name}/logs` | Get service logs |
-| `GET` | `/api/services/{name}/metrics` | Get resource history |
-| `GET` | `/api/services/{name}/metrics/current` | Get current resource usage |
-| `POST` | `/api/services/{name}/fix` | Trigger auto-fix (background job) |
-| `GET` | `/api/services/{name}/fixes` | Get fix attempt history |
-| `POST` | `/api/services/{name}/security-scan` | Run security scan (background job) |
-| `GET` | `/api/services/{name}/security-scan/latest` | Get latest security scan results |
-
-### Cron Job Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/cron` | List all cron jobs |
-| `POST` | `/api/cron` | Register new cron job |
-| `GET` | `/api/cron/{name}` | Get cron job details |
-| `PUT` | `/api/cron/{name}` | Update cron job |
-| `DELETE` | `/api/cron/{name}` | Remove cron job |
-| `POST` | `/api/cron/{name}/run` | Trigger cron job immediately |
-| `POST` | `/api/cron/{name}/stop` | Stop running cron job |
-| `GET` | `/api/cron/{name}/executions` | Get execution history |
-| `GET` | `/api/cron/{name}/executions/{id}` | Get specific execution record |
-| `POST` | `/api/cron/tick` | Trigger scheduled jobs (called by system cron) |
-| `GET` | `/api/cron/status` | Cron jobs overview |
-| `GET` | `/api/cron/validate` | Validate cron schedule expression |
-
-### Background Job Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/jobs` | List background jobs |
-| `GET` | `/api/jobs/{id}` | Get job status/result |
-
-### Caddy Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/caddy/config` | Get generated Caddy config |
-| `GET` | `/api/caddy/current` | Get current running Caddy config |
-| `POST` | `/api/caddy/reload` | Reload Caddy config |
-
-### AI & Onboarding Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/projects` | List available projects in ~/Code/ |
-| `POST` | `/api/onboard` | Onboard project with AI |
-| `GET` | `/api/onboard/preview` | Preview onboard without running |
-| `POST` | `/api/chat` | Stream chat with AI (SSE) |
-
-### Fix Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-
-### System Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/status` | Overview of all services |
-| `GET` | `/api/supervisor/logs` | Get supervisor logs |
-| `GET` | `/` | Web dashboard |
-
-## Examples
-
-### Example 1: FastAPI Application
-
-```bash
-# Create the service
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "fastapi-app",
-    "command": "uvicorn main:app --host 0.0.0.0 --port 8001",
-    "working_dir": "/home/user/fastapi-app",
-    "port": 8001,
-    "enabled": true,
-    "expose_caddy": true,
-    "caddy_subdomain": "fastapi"
-  }'
-
-# Response:
-{
-  "id": 1,
-  "name": "fastapi-app",
-  "command": "uvicorn main:app --host 0.0.0.0 --port 8001",
-  "working_dir": "/home/user/fastapi-app",
-  "port": 8001,
-  "enabled": true,
-  "expose_caddy": true,
-  "caddy_subdomain": "fastapi",
-  "running": true,
-  "pid": 12345,
-  "created_at": "2026-05-16T10:00:00",
-  "updated_at": "2026-05-16T10:00:00"
-}
-
-# Reload Caddy
-curl -X POST http://localhost:9900/api/caddy/reload
-
-# App now accessible at https://fastapi.ph1l.uk:60443
-```
-
-### Example 2: Data Processing Cron Job
-
-```bash
-# Create hourly data processing job
-curl -X POST http://localhost:9900/api/cron \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "process-data",
-    "command": "python process_data.py",
-    "schedule": "0 * * * *",
-    "working_dir": "/home/user/data-pipeline",
-    "enabled": true,
-    "timeout": 3600,
-    "env_vars": {
-      "DATA_SOURCE": "s3://mybucket/data",
-      "OUTPUT_DIR": "/data/processed"
-    }
-  }'
-
-# Response:
-{
-  "id": 1,
-  "name": "process-data",
-  "command": "python process_data.py",
-  "schedule": "0 * * * *",
-  "working_dir": "/home/user/data-pipeline",
-  "enabled": true,
-  "timeout": 3600,
-  "last_run": null,
-  "next_run": "2026-05-16T11:00:00",
-  "running": false,
-  "schedule_description": "Every hour at minute 0",
-  "created_at": "2026-05-16T10:30:00",
-  "updated_at": "2026-05-16T10:30:00"
-}
-
-# Wait for next hour or trigger manually
-curl -X POST http://localhost:9900/api/cron/process-data/run
-
-# Check execution
-curl http://localhost:9900/api/cron/process-data/executions
-```
-
-### Example 3: Monitoring Service Health
-
-```bash
-# Get all service statuses
-curl http://localhost:9900/api/status
-
-# Response:
-{
-  "services": [
-    {
-      "name": "api",
-      "enabled": true,
-      "running": true,
-      "pid": 12345,
-      "port": 8000,
-      "metrics": {
-        "cpu_percent": 25.5,
-        "memory_mb": 312.8,
-        "disk_mb": 2048.0,
-        "uptime_seconds": 7200
-      }
-    },
-    {
-      "name": "worker",
-      "enabled": true,
-      "running": true,
-      "pid": 12346,
-      "port": null,
-      "metrics": {
-        "cpu_percent": 45.2,
-        "memory_mb": 512.0,
-        "disk_mb": 1024.0,
-        "uptime_seconds": 3600
-      }
-    }
-  ],
-  "total": 2,
-  "running": 2,
-  "enabled": 2,
-  "service_host": "10.0.0.10"
-}
-
-# Get detailed metrics for a specific service
-curl "http://localhost:9900/api/services/api/metrics?hours=24"
-
-# Check recent logs for errors
-curl "http://localhost:9900/api/services/api/logs?level=error&limit=20"
-```
-
-### Example 4: Full Workflow with Auto-Fix
-
-```bash
-# 1. Register a service
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "myapp",
-    "command": "python app.py",
-    "working_dir": "/home/user/myapp",
-    "port": 8080,
-    "enabled": true
-  }'
-
-# 2. Service crashes with an error
-# Auto-fix automatically triggers (if AUTOFIX_ENABLED=true)
-
-# 3. Check fix history
-curl http://localhost:9900/api/services/myapp/fixes
-
-# Response:
-[
-  {
-    "id": 1,
-    "service_id": 1,
-    "timestamp": "2026-05-16T10:30:00",
-    "error_log": "ModuleNotFoundError: No module named 'requests'",
-    "robot_output": "Added 'requests' to requirements.txt and installed dependencies",
-    "success": true,
-    "verdict": "fixed"
-  }
-]
-
-# 4. If fix worked, service is running again
-curl http://localhost:9900/api/services/myapp
-
-# Response shows running: true, pid: 12350
-
-```
+### Incidents, Jobs, Caddy, AI & System
+- `GET /api/incidents` — Recent incidents across all services and cron jobs (`decision`, `limit`)
+- `GET /api/jobs` — List background jobs (`status`)
+- `GET /api/jobs/{job_id}` — Get job status/result
+- `GET /api/caddy/config` — Generated Caddyfile and exposed services
+- `GET /api/caddy/current` — Current running Caddy config
+- `POST /api/caddy/reload` — Write and reload Caddy config
+- `GET /api/projects` — List projects in `~/Code/`
+- `POST /api/onboard` — Onboard project with AI (background job)
+- `GET /api/onboard/preview` — Preview project path resolution (`project`)
+- `POST /api/chat` — Stream AI chat (SSE)
+- `GET /api/status` — Overview of all services
+- `GET /api/supervisor/logs` — Tail supervisor log (`lines`, `offset`)
+- `GET /` — Web dashboard
 
 ## Troubleshooting
 
-### Service Won't Start
-
-**Check the logs:**
-
-```bash
-curl "http://localhost:9900/api/services/myapp/logs?level=error&limit=10"
-```
-
-**Common issues:**
-
-1. **Working directory not set correctly:**
-   - Update the working_dir field
-   ```bash
-   curl -X PUT http://localhost:9900/api/services/myapp \
-     -H "Content-Type: application/json" \
-     -d '{"working_dir": "/correct/path"}'
-   ```
-
-2. **Port already in use:**
-   - Check which process is using the port: `lsof -i :8000`
-   - Change the port in your service configuration
-
-3. **Missing dependencies:**
-   - Trigger auto-fix: `curl -X POST http://localhost:9900/api/services/myapp/fix`
-   - Or install manually in the working directory
-
-### Cron Job Not Running
-
-**Check the cron job status:**
-
-```bash
-curl http://localhost:9900/api/cron/myjob
-```
-
-**Common issues:**
-
-1. **System cron not configured:**
-   - Verify crontab entry exists: `crontab -l`
-   - Should see: `* * * * * curl -s -X POST http://localhost:9900/api/cron/tick > /dev/null`
-
-2. **Invalid cron schedule:**
-   - Validate: `curl "http://localhost:9900/api/cron/validate?schedule=YOUR_SCHEDULE"`
-
-3. **Job disabled:**
-   - Enable it:
-   ```bash
-   curl -X PUT http://localhost:9900/api/cron/myjob \
-     -H "Content-Type: application/json" \
-     -d '{"enabled": true}'
-   ```
-
-4. **Timeout too short:**
-   - Increase timeout:
-   ```bash
-   curl -X PUT http://localhost:9900/api/cron/myjob \
-     -H "Content-Type: application/json" \
-     -d '{"timeout": 3600}'
-   ```
-
-### High CPU/Memory Usage
-
-**Check current metrics:**
-
-```bash
-curl http://localhost:9900/api/services/myapp/metrics/current
-```
-
-**View historical trends:**
-
-```bash
-curl "http://localhost:9900/api/services/myapp/metrics?hours=24"
-```
-
-**Solutions:**
-
-1. Restart the service to clear memory leaks:
-   ```bash
-   curl -X POST http://localhost:9900/api/services/myapp/restart
-   ```
-
-2. Check logs for issues:
-   ```bash
-   curl "http://localhost:9900/api/services/myapp/logs?limit=100"
-   ```
-
-3. Trigger auto-fix if there are errors:
-   ```bash
-   curl -X POST http://localhost:9900/api/services/myapp/fix
-   ```
-
-### Caddy Not Proxying Correctly
-
-**Check generated config:**
-
-```bash
-curl http://localhost:9900/api/caddy/config
-```
-
-**Verify service is exposed:**
-
-```bash
-curl http://localhost:9900/api/services/myapp
-# Check that expose_caddy: true and caddy_subdomain is set
-```
-
-**Update and reload:**
-
-```bash
-# Update service
-curl -X PUT http://localhost:9900/api/services/myapp \
-  -H "Content-Type: application/json" \
-  -d '{
-    "expose_caddy": true,
-    "caddy_subdomain": "myapp"
-  }'
-
-# Reload Caddy
-curl -X POST http://localhost:9900/api/caddy/reload
-```
-
-### Auto-Fix Not Working
-
-**Check if auto-fix is enabled:**
-
-```bash
-echo $AUTOFIX_ENABLED
-# Should be "true"
-```
-
-**Manual trigger:**
-
-```bash
-curl -X POST http://localhost:9900/api/services/myapp/fix
-```
-
-**Check job status:**
-
-```bash
-curl http://localhost:9900/api/jobs/fix:myapp
-```
-
-**Common issues:**
-
-1. Robot CLI not installed
-2. Service has no working_dir set
-3. Timeout too short (increase AUTOFIX_TIMEOUT)
-
-### Dashboard Not Loading
-
-**Check if supervisor is running:**
-
-```bash
-curl http://localhost:9900/api/status
-```
-
-**Check supervisor logs:**
-
-```bash
-curl "http://localhost:9900/api/supervisor/logs?lines=50"
-```
-
-Or directly:
-
-```bash
-tail -f ~/.supervisor/supervisor.log
-```
-
-### Database Locked Errors
-
-Supervisor uses SQLite, which can lock under heavy concurrent access.
-
-**Restart supervisor:**
-
-```bash
-sudo systemctl restart supervisor
-```
-
-**Check for stuck processes:**
-
-```bash
-ps aux | grep supervisor
-kill -9 <PID>  # If needed
-```
-
-## FAQ
-
-**Q: Can I run supervisor on a different port?**
-
-A: Yes, set `SUPERVISOR_PORT` environment variable:
-```bash
-SUPERVISOR_PORT=8888 supervisor
-```
-
-**Q: How do I back up my supervisor data?**
-
-A: Copy the `~/.supervisor/` directory:
-```bash
-cp -r ~/.supervisor/ ~/supervisor-backup/
-```
-
-**Q: Can I use supervisor with Docker containers?**
-
-A: Yes, register the docker run command as a service:
-```bash
-curl -X POST http://localhost:9900/api/services \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "mycontainer",
-    "command": "docker run -p 8080:80 myimage",
-    "port": 8080,
-    "enabled": true
-  }'
-```
-
-**Q: How do I disable auto-fix for a specific service?**
-
-A: Auto-fix runs globally. To disable, set `AUTOFIX_ENABLED=false` in environment or trigger fixes manually only.
-
-**Q: Can cron jobs send notifications on failure?**
-
-A: Not directly, but you can check execution status via API and integrate with notification services:
-```bash
-# In your monitoring script
-STATUS=$(curl -s http://localhost:9900/api/cron/myjob/executions | jq '.[0].success')
-if [ "$STATUS" = "false" ]; then
-  # Send notification
-fi
-```
-
-**Q: How long are logs retained?**
-
-A: Database logs are kept for `LOG_RETENTION_DAYS` (default: 3 days). Log files are rotated at `LOG_MAX_BYTES` (default: 10MB) and kept for `LOG_BACKUP_COUNT` rotations (default: 5).
-
-**Q: Can I run multiple supervisor instances?**
-
-A: Yes, on different ports:
-```bash
-# Instance 1
-SUPERVISOR_PORT=9900 supervisor &
-
-# Instance 2
-SUPERVISOR_PORT=9901 supervisor &
-```
-
-Each will have separate databases in `~/.supervisor/`.
-
-**Q: How do I migrate services to a new server?**
-
-A: Export service configurations, copy to new server, and re-register:
-```bash
-# On old server
-curl http://localhost:9900/api/services > services.json
-
-# On new server
-for service in $(cat services.json | jq -c '.[]'); do
-  curl -X POST http://localhost:9900/api/services \
-    -H "Content-Type: application/json" \
-    -d "$service"
-done
+- **Service won't start**: Check `supervisor logs <name> --level error`. Verify `working_dir`, check port conflicts (`lsof -i :<port>`), and verify the command works when run directly in `working_dir`.
+- **Cron job not triggering**: Confirm `crontab -l` includes `* * * * * curl -s -X POST http://localhost:9900/api/cron/tick > /dev/null`, check `supervisor cron status`, and validate the schedule with `/api/cron/validate`.
+- **Diagnosis or auto-fix not running**:
+  - Automatic review requires `TYPESAFE_API_KEY` for Jev classification.
+  - Read-only diagnosis is on by default (`DIAGNOSE_ENABLED=true`); repo-editing auto-fix is off by default (`AUTOFIX_ENABLED=false`).
+  - Both require `muse` on `PATH` and a resolvable `working_dir`.
+  - Check `/api/incidents` for `decision` values (`dismissed`, `jev_unavailable`, `cooldown`, `daily_cap`, `disabled`, `diagnosed`, `fix_attempted`).
+- **Caddy reload fails**: Verify Caddy is running and reachable at `CADDY_ADMIN_URL`, and that supervisor has write permission to `CADDY_SUPERVISOR_FILE`.
+- **Dashboard or CLI cannot connect**: Check `curl http://localhost:9900/api/status` and inspect `~/.supervisor/supervisor.log`. If running on a non-default port, set `SUPERVISOR_URL` for the CLI.

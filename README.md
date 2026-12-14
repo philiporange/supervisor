@@ -5,7 +5,7 @@ A unified service manager for Python/FastAPI projects with process supervision, 
 ## Installation
 
 ```bash
-cd /home/sam/Code/supervisor
+cd /path/to/supervisor
 pip install -e .
 
 # Or install dependencies only
@@ -24,14 +24,33 @@ sudo systemctl start supervisor
 ## Usage
 
 ```bash
-# Run directly
+# Run the server directly
 supervisor
-
-# Or via python module
+# or
+supervisor serve
+# or via python module
 python -m supervisor
 ```
 
-Dashboard available at http://localhost:9900
+Dashboard available at `http://localhost:9900`.
+
+### CLI
+
+The `supervisor` CLI also talks to a running server (set `SUPERVISOR_URL` to override `http://localhost:9900`):
+
+```bash
+supervisor status
+supervisor ls
+supervisor add myapp "python /path/to/run.py" --port 8000 --dir /path/to
+supervisor start|stop|restart|enable|disable|rm myapp
+supervisor logs myapp --level error --limit 50
+supervisor cron ls|status|run|stop|logs|add|rm ...
+supervisor onboard myproject --model opus
+supervisor projects
+supervisor install-skill
+```
+
+See [USAGE.md](USAGE.md) for the full CLI and HTTP API reference.
 
 ### Register a service
 
@@ -204,6 +223,7 @@ Environment variables (or `.env` file):
 |----------|---------|-------------|
 | SUPERVISOR_HOST | 0.0.0.0 | Host to bind API server |
 | SUPERVISOR_PORT | 9900 | API port |
+| SUPERVISOR_URL | http://localhost:9900 | Server URL used by CLI subcommands |
 | SERVICE_HOST | (auto-detect) | Host for service links (auto-detects machine IP) |
 | CADDY_ADMIN_URL | http://localhost:2019 | Caddy admin API |
 | CADDY_DOMAIN | h.ph1l.uk:60443 | Domain for Caddy config |
@@ -253,34 +273,39 @@ All data stored in `~/.supervisor/`:
 
 ```
 supervisor/
-├── __init__.py       # Package exports, version
-├── __main__.py       # Entry point for python -m supervisor
-├── main.py           # FastAPI app, API endpoints, lifespan management
-├── config.py         # Configuration from environment variables
-├── models.py         # Peewee database models
-├── process.py        # Process manager for starting/stopping services
-├── monitor.py        # Resource monitoring and metrics collection
-├── cron.py           # Cron job scheduler and execution
-├── caddy.py          # Caddy reverse proxy config generation
-├── fixer.py          # Auto-fix using Robot AI
-├── robot_integration.py  # Robot AI chat and onboarding
-├── jobs.py           # Background job manager
+├── __init__.py           # Package exports, version
+├── __main__.py           # Entry point for python -m supervisor
+├── cli.py                # CLI client and server launcher
+├── main.py               # FastAPI app, API endpoints, lifespan management
+├── config.py             # Configuration from environment variables
+├── models.py             # Peewee database models
+├── process.py            # Process manager for starting/stopping services
+├── monitor.py            # Resource monitoring and metrics collection
+├── cron.py               # Cron job scheduler and execution
+├── caddy.py              # Caddy reverse proxy config generation
+├── sluice.py             # Error sluice channel/regex gates, windows, and Jev classifier
+├── fixer.py              # Error sluice orchestration, diagnosis, auto-fix, and notifications
+├── fix_agent.py          # Headless muse exec runners for diagnosis and fix
+├── notify.py             # Telegram Bot API notifications
+├── logtail.py            # Incremental tailing of supervisor.log
+├── robot_integration.py  # Robot AI chat, onboarding, and security scanning
+├── jobs.py               # Background job manager
 ├── templates/
-│   └── index.html    # Dashboard HTML template
+│   └── index.html        # Dashboard HTML template
 ├── static/
-│   ├── styles.css    # Custom styles
-│   ├── core.js       # State, API, utilities, tabs, modals
-│   ├── services.js   # Service management and security scans
-│   ├── monitoring.js # Logs, metrics charts, fixes
-│   ├── jobs.js       # Background job views
-│   ├── caddy.js      # Caddy config display
-│   ├── chat.js       # AI chat interface
-│   └── cron.js       # Cron job management
+│   ├── styles.css        # Custom styles
+│   ├── tailwind.css      # Compiled Tailwind CSS
+│   ├── tailwind.src.css  # Tailwind CSS entry point
+│   ├── core.js           # State, API, utilities, tabs, modals
+│   ├── services.js       # Service management and security scans
+│   ├── monitoring.js     # Logs, metrics charts, incidents, fixes
+│   ├── jobs.js           # Background job views
+│   ├── caddy.js          # Caddy config display
+│   ├── chat.js           # AI chat interface
+│   └── cron.js           # Cron job management
 └── prompts/
-    ├── onboard.md    # AI onboarding prompt
+    ├── diagnose.md       # Read-only diagnosis prompt
+    ├── fix.md            # Auto-fix prompt
+    ├── onboard.md        # AI onboarding prompt
     └── security_scan.md  # Security scan prompt
 ```
-
-## License
-
-CC0
